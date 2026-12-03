@@ -30,13 +30,38 @@ _KV = re.compile(
 
 _EMAIL = re.compile(r"\b([A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]*@([A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,})\b")
 
-_PHONE_OR_TS = re.compile(
+# Numbers. Alternatives are tried left-to-right at each position, so the "keep" forms win:
+#   dates/timestamps, and Asterisk unique ids of the form 1796299913.73174 (digits.digits)
+#   run : ANY run of 10+ digits, even when letters/symbols touch it (DTMF9876501234@dialer, Local/9876501234@x)
+#   sep : formatted numbers with separators ("+91 98765 43210", "080-4600-1234")
+_NUMS = re.compile(
     r"""
-    (?P<keep>\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?)
-    |
-    (?<![\w.+])(?P<phone>\+?\d(?:[\d ()\-]{6,}\d))(?![\w]|\.\d)
+    (?P<keep>\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?
+            |\d{10,}\.\d+)
+    |(?P<run>\+?\d{10,})
+    |(?P<sep>(?<![\w.+])\+?\d(?:[\d ()\-]{6,}\d)(?![\w]|\.\d))
     """, re.X)
-_EPOCHISH = re.compile(r"^1[5-9]\d{8}(\d{3})?$")   # epoch seconds / ms (Asterisk ids), never a phone
+_EPOCHISH = re.compile(r"^1[78]\d{8}(\d{3})?$")   # bare epoch seconds/ms (2023-2027); never a mobile number
+
+REDACTED_RECORDING = "[REDACTED_RECORDING]"
+# S3 / amazonaws URLs (also JSON-escaped "https:\/\/..." and s3:// forms)
+_S3_URL = re.compile(
+    r"(?i)s3://[^\s\"'<>,;)\]}]+"
+    r"|(?:https?:\\?/\\?/)?[A-Za-z0-9.\-]*amazonaws\.com(?:[/\\][^\s\"'<>,;)\]}]*)?")
+# rec_path=..., "recording_url": "...", s3_key=... inside free text
+_REC_KV = re.compile(
+    r"""(?ix)
+    (?P<pre>\b(?:(?:rec|recording|s3)[_\-](?:path|url|file|key|uri|link)|recording|rec|s3)\b["']?\s*[:=]\s*)
+    (?P<v>(?!\[?REDACTED)(?:"[^"]*"|'[^']*'|[^\s,;&"'}\]]+))""")
+_SEGMENT_SPLIT = re.compile(r"[^a-z0-9]+")
+_RECORDING_SEGMENTS = {"rec", "recs", "recording", "recordings", "s3"}
+
+
+def is_recording_key(key: str) -> bool:
+    """True for keys such as rec_path, recPath, recording_url, isRecording, s3_url, is_s3.
+    NOT for received_date / recipient / recordIdValues (CRM record ids are useful for triage)."""
+    k = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(key or "")).lower()
+    return any(seg in _RECORDING_SEGMENTS for seg in _SEGMENT_SPLIT.split(k))
 
 
 def mask_phone(value: str) -> str:
@@ -55,11 +80,15 @@ def mask_phone(value: str) -> str:
 def _phone_sub(m: "re.Match") -> str:
     if m.group("keep"):
         return m.group("keep")
-    raw = m.group("phone")
+    run = m.group("run")
+    if run:
+        digits = re.sub(r"\D", "", run)
+        if not run.startswith("+") and _EPOCHISH.match(digits):
+            return run
+        return mask_phone(run)
+    raw = m.group("sep")
     digits = re.sub(r"\D", "", raw)
-    if not 8 <= len(digits) <= 15 or _EPOCHISH.match(raw):
-        return raw
-    return mask_phone(raw)
+    return mask_phone(raw) if 8 <= len(digits) <= 15 else raw
 
 
 def _kv_sub(m: "re.Match") -> str:
@@ -72,6 +101,8 @@ def mask_text(text: Any) -> Any:
     if not isinstance(text, str) or not text:
         return text
     text = _PEM_INLINE.sub(REDACTED, text)
+    text = _S3_URL.sub(REDACTED_RECORDING, text)          # before digits are touched
+    text = _REC_KV.sub(lambda m: m.group("pre") + (f'"{REDACTED_RECORDING}"' if m.group("v")[0] in "\"'" else REDACTED_RECORDING), text)
     text = _AUTH_HEADER.sub(lambda m: f"{m.group(1)}: {REDACTED}", text)
     text = _COOKIE_HEADER.sub(lambda m: f"{m.group(1)}: {REDACTED}", text)
     text = _BEARER.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
@@ -80,7 +111,7 @@ def mask_text(text: Any) -> Any:
     text = _AWS.sub(REDACTED, text)
     text = _KV.sub(_kv_sub, text)
     text = _EMAIL.sub(lambda m: f"{m.group(1)}***@{m.group(2)}", text)
-    return _PHONE_OR_TS.sub(_phone_sub, text)
+    return _NUMS.sub(_phone_sub, text)
 
 
 class LineMasker:
@@ -107,7 +138,11 @@ _EMAIL_KEY = re.compile(r"(?i)e-?mail")
 
 
 def mask_value(key: str, value: Any) -> Any:
-    if value is None or isinstance(value, bool):
+    if value is None:
+        return value
+    if is_recording_key(key):
+        return REDACTED_RECORDING
+    if isinstance(value, bool):
         return value
     if isinstance(value, (dict, list, tuple)):
         return mask_obj(value)
@@ -124,6 +159,8 @@ def mask_value(key: str, value: Any) -> Any:
 
 
 def mask_obj(obj: Any, key: str = "") -> Any:
+    if obj is not None and key and is_recording_key(key):
+        return REDACTED_RECORDING                       # whole value (string, list or nested object)
     if isinstance(obj, dict):
         return {k: mask_obj(v, str(k)) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):

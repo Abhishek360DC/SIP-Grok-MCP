@@ -1,6 +1,7 @@
 """Read-only database access. Every statement is a FIXED, parameterised SELECT against the
 grok_views schema; session is READ ONLY with a statement timeout; LIMIT is always applied.
 The DB user (grok_ro) additionally has SELECT on those views and nothing else."""
+import json
 import threading
 from datetime import date, datetime
 from decimal import Decimal
@@ -23,6 +24,7 @@ SESSION_SETUP = ("SET SESSION max_statement_time = {t}",          # MariaDB (sec
                  "SET SESSION MAX_EXECUTION_TIME = {ms}",         # MySQL (ms); one of the two applies
                  "START TRANSACTION READ ONLY")
 PAYLOAD_MAX = 2000
+RAW_COLUMNS = {"payload"}          # masked by payload_text() (JSON-aware); never returned raw
 
 
 def _connect():
@@ -70,14 +72,28 @@ def query(sql: str, params: tuple) -> list[dict]:
             cur.execute(sql, params)
             rows = cur.fetchall()
             conn.rollback()
-            return [mask_obj({k: _jsonable(v) for k, v in dict(r).items()}) for r in rows]
+            out = []
+            for r in rows:
+                d = {k: _jsonable(v) for k, v in dict(r).items()}
+                raw = {k: d.pop(k) for k in list(d) if k in RAW_COLUMNS}
+                d = mask_obj(d)
+                d.update({k: payload_text(v) for k, v in raw.items()})   # fail-safe: always masked here
+                out.append(d)
+            return out
         finally:
             conn.close()
 
 
 def payload_text(raw):
-    """Webhook payload: masked, capped."""
+    """Webhook payload -> masked, capped text. JSON payloads are masked structurally (recording keys such as
+    rec_path -> [REDACTED_RECORDING], phone keys, secret keys, nested "channel" fields), then the whole text
+    is masked again (digit runs, S3 URLs, stringified JSON inside strings)."""
     if raw is None:
         return None
-    s = mask_text(str(raw))
+    s = str(raw)
+    try:
+        s = json.dumps(mask_obj(json.loads(s)), separators=(",", ":"), ensure_ascii=False)
+    except (ValueError, TypeError):
+        pass
+    s = mask_text(s)
     return s if len(s) <= PAYLOAD_MAX else s[:PAYLOAD_MAX] + "...[truncated]"

@@ -74,6 +74,17 @@ sudo systemctl enable --now sip-grok-mcp && sudo systemctl reload nginx
 ```
 Bind is loopback-only (the server refuses to start otherwise); only nginx on 443 is public.
 
+### Option: reuse the portal's existing domain + certificate (no new DNS/cert)
+If the dev server already serves `https://<portal-domain>` with a Let's Encrypt cert, add only `/mcp` to it:
+```bash
+sudo cp deploy/nginx-sip-grok-mcp-zone.conf /etc/nginx/conf.d/sip-grok-mcp-zone.conf
+sudo cp deploy/nginx-sip-grok-mcp-location.conf /etc/nginx/snippets/sip-grok-mcp.conf
+# add ONE line inside the existing `listen 443 ssl` server block:   include snippets/sip-grok-mcp.conf;
+sudo nginx -t && sudo systemctl reload nginx
+```
+Grok URL: `https://<portal-domain>/mcp`. Rollback: remove that include line and reload.
+(`deploy/nginx-sip-grok-mcp.conf` is the alternative: a dedicated `grok-mcp.<domain>` server block.)
+
 ## Environment variables
 See `.env.example`. Key ones: `GROK_MCP_ENABLED`, `GROK_MCP_TOKEN_SHA256` (1-2 comma-separated hashes),
 `ENABLE_DB`, `ENABLE_LOGS`, `GROK_DB_*` (user `grok_ro`, unix socket preferred), `GROK_LOG_TZ`,

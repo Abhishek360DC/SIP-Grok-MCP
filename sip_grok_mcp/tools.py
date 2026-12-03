@@ -8,6 +8,7 @@ from .config import get_settings
 
 VIEWS = ["v_grok_calls", "v_grok_cdr", "v_grok_events"]
 _PHONE_LIKE = re.compile(r"^\+?\d{8,}$")
+_ASTERISK_ID = re.compile(r"^\d{9,}\.\d+$")
 
 
 def _need_db():
@@ -69,7 +70,7 @@ def get_call_events(call_id: str, limit=None) -> dict:
     _need_db()
     rows = _q(db.SQL_EVENTS, (v.call_id(call_id), v.limit(limit, 200, 200)))
     for r in rows:
-        r["payload"] = db.payload_text(r.get("payload"))
+        r["payload"] = db.payload_text(r.get("payload"))      # idempotent
     return {"count": len(rows), "events": rows}
 
 
@@ -122,8 +123,12 @@ def trace_call_logs(call_id: str, from_time=None, to_time=None) -> dict:
         summary[svc] = {"count": r["count"], "truncated": r["truncated"]}
         merged += [{"service": svc, **ln} for ln in r["lines"]]
     merged.sort(key=lambda d: d["ts"])
-    return {"call_id": cid, "from": frm.isoformat(), "to": to.isoformat(),
-            "count": len(merged), "services": summary, "lines": merged}
+    out = {"call_id": cid, "from": frm.isoformat(), "to": to.isoformat(),
+           "count": len(merged), "services": summary, "lines": merged}
+    if _ASTERISK_ID.match(cid):
+        out["note"] = ("This is an Asterisk unique id: OpenSIPS and rtpengine log the SIP Call-ID instead, so "
+                       "0 lines there is expected. rtpengine also logs warnings only (log-level 4).")
+    return out
 
 
 def service_status() -> dict:
