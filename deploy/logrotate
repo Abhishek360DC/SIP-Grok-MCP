@@ -1,0 +1,10 @@
+# install as /etc/logrotate.d/sip-grok-mcp  (audit log is opened per write, so no signal/copytruncate needed)
+/var/log/sip-grok-mcp/audit.log {
+    daily
+    rotate 90
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 grokmcp grokmcp
+}

@@ -1,0 +1,28 @@
+[Unit]
+Description=SIP-GROK-MCP (read-only MCP server for Grok Bot)
+After=network.target mariadb.service
+
+[Service]
+User=grokmcp
+Group=grokmcp
+# adm: read /var/log/opensips.log (root:adm 640); systemd-journal: read rtpengine journal
+SupplementaryGroups=adm systemd-journal
+WorkingDirectory=/opt/SIP-Grok-MCP
+EnvironmentFile=/etc/sip-grok-mcp/.env
+ExecStart=/opt/SIP-Grok-MCP/venv/bin/python -m sip_grok_mcp
+Restart=on-failure
+RestartSec=3
+# Hardening: read-only filesystem except the audit log dir; no privilege gain
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/log/sip-grok-mcp
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
