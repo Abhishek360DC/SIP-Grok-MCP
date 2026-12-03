@@ -3,7 +3,7 @@ import re
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-from . import db, logs, status as status_mod, validation as v
+from . import db, logs, status as status_mod, validation as v, voip
 from .config import get_settings
 
 VIEWS = ["v_grok_calls", "v_grok_cdr", "v_grok_events"]
@@ -30,6 +30,7 @@ def list_sources() -> dict:
                  "max_window_hours": s.log_max_window_s // 3600, "max_lines": s.log_max_lines},
         "database": {"enabled": s.enable_db, "views": VIEWS if s.enable_db else [],
                      "find_calls_max_window_hours": s.calls_max_window_s // 3600},
+        "voipmonitor": voip.list_info(),
         "time_format": f"ISO-8601; times without an offset are read as {s.log_tz}",
     }
 
@@ -132,4 +133,9 @@ def trace_call_logs(call_id: str, from_time=None, to_time=None) -> dict:
 
 
 def service_status() -> dict:
-    return {"services": status_mod.service_status()}
+    services = status_mod.service_status()
+    s = get_settings()
+    if s.enable_voipmonitor:                       # VoIPmonitor: systemd state + newest CDR (read-only)
+        services.append({"service": "voipmonitor", "process": status_mod.is_active(s.voip_unit),
+                         "last_cdr_time": voip.last_cdr_time()})
+    return {"services": services}

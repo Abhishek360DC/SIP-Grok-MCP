@@ -5,7 +5,8 @@
 -- every run of 10+ digits becomes ****** + last 4. Asterisk unique ids (digits.digits, e.g. 1796299913.73174) are kept.
 -- The event payload has S3/amazonaws URLs and "rec_path" values replaced by [REDACTED_RECORDING]; its digit runs are
 -- masked by the MCP server (which keeps epoch timestamps). The server re-applies all masking; the view is the DB layer.
--- Excluded on purpose: sid, tid, tab_id (session/trace ids), agent_name, recordings, any auth fields.
+-- opensips_call_id and tid ARE exposed (they link a CDR to OpenSIPS/rtpengine/VoIPmonitor; requires the pbx_cdr.opensips_call_id
+-- column to exist in the live DB: check first, see README). Excluded on purpose: sid, tab_id (session/trace ids), agent_name, recordings, any auth fields.
 -- Base-table names below match schemas/360_comm_SIP.sql in SIP-Trunk-Code; verify on dev before running.
 
 CREATE DATABASE IF NOT EXISTS grok_views CHARACTER SET utf8mb4;
@@ -26,7 +27,8 @@ SELECT c.uniqueId AS call_id, c.cdr_id, c.call_direction, c.call_type, c.call_st
        c.call_start_datetime, c.agent_call_start_datetime, c.call_end_datetime,
        c.call_duration, c.call_talktime, c.hold_time, c.wait_time, c.hangup_cause_id,
        c.disconnected_by, c.key_press, c.is_ivr_callback, c.is_ivr_failover,
-       c.is_all_agent_busy, c.queue_limit_exceed
+       c.is_all_agent_busy, c.queue_limit_exceed,
+       c.opensips_call_id, c.tid   -- cross-link to VoIPmonitor / OpenSIPS logs (ids, not sensitive)
 FROM `360_comm_SIP`.pbx_cdr c;
 
 CREATE OR REPLACE SQL SECURITY DEFINER VIEW grok_views.v_grok_cdr AS
@@ -43,7 +45,7 @@ SELECT c.id, c.uniqueId AS call_id, c.cdr_id, c.call_direction, c.call_type, c.c
        c.call_duration, c.call_talktime, c.hold_time, c.wait_time, c.queue_date_time,
        c.hangup_cause_id, c.disconnected_by, c.key_press, c.object_type, c.action,
        c.is_ivr_callback, c.is_ivr_failover, c.is_all_agent_busy, c.queue_limit_exceed,
-       c.created_at, c.updated_at
+       c.created_at, c.updated_at, c.opensips_call_id, c.tid
 FROM `360_comm_SIP`.pbx_cdr c;
 
 -- Salesforce-side (webhook) events. payload is masked again and truncated (2000 chars) by the server.

@@ -85,6 +85,42 @@ sudo nginx -t && sudo systemctl reload nginx
 Grok URL: `https://<portal-domain>/mcp`. Rollback: remove that include line and reload.
 (`deploy/nginx-sip-grok-mcp.conf` is the alternative: a dedicated `grok-mcp.<domain>` server block.)
 
+## VoIPmonitor tools (read-only)
+Four extra tools read VoIPmonitor's call quality and SIP history **directly from its MariaDB database** (`voipmonitor`, same host)
+through six masked views in schema `grok_voip_views`, as DB user `grok_voip_ro` (SELECT only, `MAX_USER_CONNECTIONS 3`, localhost only).
+The VoIPmonitor **web UI (port 8090) is never contacted**, and no PCAP, audio or recording URL is ever read or returned.
+| Tool | Returns |
+|---|---|
+| `voip_find_call(sip_call_id?, from_time?, to_time?, number_last4?, limit<=20)` | VoIPmonitor `cdr_id`, date, duration, last SIP response, MOS summary, sensor, Call-ID. By Call-ID, or window (max 24 h) + last 4 digits |
+| `voip_call_quality(cdr_id)` | per-side MOS (f1/f2/adaptive/min), jitter, loss, delay, RTCP, codec, RTP streams, who hung up, last SIP response + reason, heuristic `flags` |
+| `voip_sip_flow(cdr_id)` | SIP request/response sequence with timing (see limitation) |
+| `voip_sensor_status(limit<=20)` | sensors, last CDR per sensor, recent sensor log notices (masked, 500 chars max) |
+`list_sources()` lists the views/tools; `service_status()` adds `voipmonitor` (systemd `is-active` + newest CDR time). Kill switch:
+`ENABLE_VOIPMONITOR=false` (default) -> the tools answer "voipmonitor access is disabled" and nothing touches the database.
+**Cross-link:** `get_call` / `get_cdr` now return `opensips_call_id` and `tid`. Use `get_call.opensips_call_id` as `voip_find_call(sip_call_id=...)`.
+VoIPmonitor stores the Call-ID in `cdr_next.fbasename` (Asterisk-side leg looks like `<hex>@<private-ip>:5070`).
+
+**Limitations (honest):**
+- **SIP ladder detail:** `cdr_siphistory` stores only request/response id, response code and a timestamp. Direction, From/To, CSeq, Reason
+  and other headers are not in the database. Getting them would need the PCAP files, which are per-minute `sip_*.tar.zst` archives
+  (zstd) and `tshark` is not installed, so this server does not parse PCAPs (and never returns them). `voip_sip_flow` says so in its `note`.
+- `cdr_siphistory.time` unit is not documented: offsets assume microseconds from call start (or microsecond epoch); **UNVERIFIED**.
+- IPs are shown only when private (RFC1918); public addresses appear as `public`.
+- `a`/`b` side naming follows VoIPmonitor (A = caller direction, B = callee direction).
+
+**Install (DBA, by hand; nothing runs automatically):**
+```bash
+# 0. the cross-link needs these columns in the live DB (expect 2 rows)
+mysql -u root -p -e "SELECT column_name FROM information_schema.columns WHERE table_schema='360_comm_SIP' AND table_name='pbx_cdr' AND column_name IN ('opensips_call_id','tid');"
+mysql -u root -p < sql/voip_001_views.sql      # views over the voipmonitor DB
+mysql -u root -p < sql/voip_000_user.sql       # user grok_voip_ro; then set its real password (ALTER USER ...) - never in git
+mysql -u root -p < sql/001_views.sql           # re-applies grok_views (adds opensips_call_id, tid) - only if step 0 returned 2 rows
+# then in /etc/sip-grok-mcp/.env: GROK_VOIP_DB_PASSWORD=..., ENABLE_VOIPMONITOR=true ; systemctl restart sip-grok-mcp
+```
+If `v_voip_sip_history` fails on `cdr_sip_request`, run `DESCRIBE cdr_sip_request;` and adjust (the other views are independent).
+**Revoke / rollback:** `ENABLE_VOIPMONITOR=false` + restart (tools off), or `sql/voip_999_revoke.sql` (drops `grok_voip_ro`), or
+`systemctl stop sip-grok-mcp`. To undo the cross-link, restore the previous `grok_views` definitions from git (`sql/001_views.sql` before this change).
+
 ## Environment variables
 See `.env.example`. Key ones: `GROK_MCP_ENABLED`, `GROK_MCP_TOKEN_SHA256` (1-2 comma-separated hashes),
 `ENABLE_DB`, `ENABLE_LOGS`, `GROK_DB_*` (user `grok_ro`, unix socket preferred), `GROK_LOG_TZ`,

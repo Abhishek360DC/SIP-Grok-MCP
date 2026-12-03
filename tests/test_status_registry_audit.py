@@ -13,9 +13,9 @@ from conftest import read_audit, write
 PKG = Path(__file__).resolve().parents[1] / "sip_grok_mcp"
 
 
-def test_exactly_the_eight_readonly_tools(env):
+def test_exactly_the_twelve_readonly_tools(env):
     names = [t.name for t in asyncio.run(create_mcp().list_tools())]
-    assert sorted(names) == sorted(TOOL_NAMES) and len(names) == 8
+    assert sorted(names) == sorted(TOOL_NAMES) and len(names) == 12
     banned = re.compile(r"(write|update|delete|insert|drop|exec|run|shell|command|restart|stop|start|kill|send|"
                         r"set_|create|sql|query_db|read_file|open_file|cat)", re.I)
     assert not [n for n in names if banned.search(n)]

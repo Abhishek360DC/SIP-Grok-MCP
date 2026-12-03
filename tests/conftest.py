@@ -21,6 +21,7 @@ class FakeConn:
     """Records every statement; returns canned rows keyed by view name."""
     log: list = []
     rows: dict = {}
+    conns: list = []          # "main" / "voip": which connection profile was opened
 
     def cursor(self):
         return self
@@ -64,8 +65,9 @@ def env(tmp_path, monkeypatch):
     )
     set_settings(s)
     ratelimit.reset()
-    FakeConn.log, FakeConn.rows = [], {}
-    monkeypatch.setattr(db, "connect", lambda: FakeConn())
+    FakeConn.log, FakeConn.rows, FakeConn.conns = [], {}, []
+    monkeypatch.setattr(db, "connect", lambda: (FakeConn.conns.append("main"), FakeConn())[1])
+    monkeypatch.setattr(db, "connect_voip", lambda: (FakeConn.conns.append("voip"), FakeConn())[1])
     s.dirs = logs
     yield s
     set_settings(None)

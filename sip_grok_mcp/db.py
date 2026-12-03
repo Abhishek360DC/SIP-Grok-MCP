@@ -24,6 +24,9 @@ SESSION_SETUP = ("SET SESSION max_statement_time = {t}",          # MariaDB (sec
                  "SET SESSION MAX_EXECUTION_TIME = {ms}",         # MySQL (ms); one of the two applies
                  "START TRANSACTION READ ONLY")
 PAYLOAD_MAX = 2000
+# SIP Call-IDs look like "abc123@host:5070"; the e-mail masker would corrupt them, and they are ids, not secrets.
+CALLID_COLUMNS = {"opensips_call_id", "sip_call_id"}
+_CALLID_OK = __import__("re").compile(r"^[A-Za-z0-9._@:~+\-]{1,255}$")
 RAW_COLUMNS = {"payload"}          # masked by payload_text() (JSON-aware); never returned raw
 
 
@@ -43,6 +46,23 @@ def _connect():
 connect = _connect   # tests replace this with a fake
 
 
+def _connect_voip():
+    """Separate, least-privilege connection for VoIPmonitor views (user grok_voip_ro, schema grok_voip_views)."""
+    import pymysql
+    from pymysql.cursors import DictCursor
+    s = get_settings()
+    kw = dict(user=s.voip_db_user, password=s.voip_db_password, database=s.voip_db_name, charset="utf8mb4",
+              connect_timeout=5, read_timeout=s.db_timeout_s + 3, cursorclass=DictCursor, autocommit=False)
+    if s.voip_db_socket:
+        kw["unix_socket"] = s.voip_db_socket
+    else:
+        kw.update(host=s.voip_db_host, port=s.voip_db_port)
+    return pymysql.connect(**kw)
+
+
+connect_voip = _connect_voip   # tests replace this with a fake
+
+
 def _jsonable(v):
     if isinstance(v, (datetime, date)):
         return v.isoformat()
@@ -53,10 +73,10 @@ def _jsonable(v):
     return v
 
 
-def query(sql: str, params: tuple) -> list[dict]:
+def query(sql: str, params: tuple, voip: bool = False) -> list[dict]:
     s = get_settings()
     with _sem:
-        conn = connect()
+        conn = (connect_voip if voip else connect)()
         try:
             cur = conn.cursor()
             ok = 0
@@ -76,8 +96,11 @@ def query(sql: str, params: tuple) -> list[dict]:
             for r in rows:
                 d = {k: _jsonable(v) for k, v in dict(r).items()}
                 raw = {k: d.pop(k) for k in list(d) if k in RAW_COLUMNS}
+                ids = {k: d.pop(k) for k in list(d) if k in CALLID_COLUMNS}
                 d = mask_obj(d)
                 d.update({k: payload_text(v) for k, v in raw.items()})   # fail-safe: always masked here
+                d.update({k: (v if v is None or _CALLID_OK.match(str(v)) else mask_text(str(v)))
+                          for k, v in ids.items()})
                 out.append(d)
             return out
         finally:

@@ -64,6 +64,15 @@ class Settings:
     db_password: str = field(default_factory=lambda: os.environ.get("GROK_DB_PASSWORD", ""))
     db_name: str = field(default_factory=lambda: os.environ.get("GROK_DB_NAME", "grok_views"))
     db_timeout_s: int = field(default_factory=lambda: _int("GROK_DB_TIMEOUT_S", 5))
+    # VoIPmonitor (read-only views in schema grok_voip_views, own DB user grok_voip_ro). OFF unless enabled.
+    enable_voipmonitor: bool = field(default_factory=lambda: _bool("ENABLE_VOIPMONITOR", False))
+    voip_db_socket: str = field(default_factory=lambda: os.environ.get("GROK_VOIP_DB_SOCKET", "/run/mysqld/mysqld.sock"))
+    voip_db_host: str = field(default_factory=lambda: os.environ.get("GROK_VOIP_DB_HOST", "localhost"))
+    voip_db_port: int = field(default_factory=lambda: _int("GROK_VOIP_DB_PORT", 3306))
+    voip_db_user: str = field(default_factory=lambda: os.environ.get("GROK_VOIP_DB_USER", "grok_voip_ro"))
+    voip_db_password: str = field(default_factory=lambda: os.environ.get("GROK_VOIP_DB_PASSWORD", ""))
+    voip_db_name: str = field(default_factory=lambda: os.environ.get("GROK_VOIP_DB_NAME", "grok_voip_views"))
+    voip_unit: str = field(default_factory=lambda: os.environ.get("GROK_VOIP_UNIT", "voipmonitor"))
     # logs
     log_tz: str = field(default_factory=lambda: os.environ.get("GROK_LOG_TZ", "Asia/Kolkata"))
     log_sources: dict = field(default_factory=lambda: _json("GROK_MCP_LOG_SOURCES", DEFAULT_LOG_SOURCES))

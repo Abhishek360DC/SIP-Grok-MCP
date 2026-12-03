@@ -9,14 +9,15 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import audit, tools, validation as v
+from . import audit, tools, validation as v, voip
 from .auth import AuthMiddleware
 from .config import get_settings
 
 log = logging.getLogger("sip_grok_mcp")
 
 TOOL_NAMES = ("list_sources", "get_call", "get_cdr", "find_calls", "get_call_events",
-              "search_logs", "trace_call_logs", "service_status")
+              "search_logs", "trace_call_logs", "service_status",
+              "voip_find_call", "voip_call_quality", "voip_sip_flow", "voip_sensor_status")
 
 
 def _audited(name, fn):
@@ -94,6 +95,30 @@ def create_mcp() -> FastMCP:
     @mcp.tool(description="Read-only status per service (systemd is-active, newest log write time).")
     async def service_status(ticket_id: str | None = None) -> dict:
         return await _audited("service_status", tools.service_status)(ticket_id=ticket_id)
+
+    @mcp.tool(description="VoIPmonitor: find a call by SIP Call-ID (get it from get_call.opensips_call_id) or by "
+                          "time window (max 24h) + last 4 digits. Returns VoIPmonitor cdr id, duration, last SIP "
+                          "response, MOS summary. limit<=20.")
+    async def voip_find_call(sip_call_id: str | None = None, from_time: str | None = None,
+                             to_time: str | None = None, number_last4: str | None = None,
+                             limit: int | None = None, ticket_id: str | None = None) -> dict:
+        return await _audited("voip_find_call", voip.voip_find_call)(
+            sip_call_id=sip_call_id, from_time=from_time, to_time=to_time, number_last4=number_last4,
+            limit=limit, ticket_id=ticket_id)
+
+    @mcp.tool(description="VoIPmonitor: per-leg MOS, jitter, packet loss, delay, codec, RTP streams, who hung up, "
+                          "last SIP response for a VoIPmonitor cdr id (from voip_find_call).")
+    async def voip_call_quality(cdr_id: int, ticket_id: str | None = None) -> dict:
+        return await _audited("voip_call_quality", voip.voip_call_quality)(cdr_id=cdr_id, ticket_id=ticket_id)
+
+    @mcp.tool(description="VoIPmonitor: SIP request/response sequence with timing for a cdr id (headers and "
+                          "direction are not stored by VoIPmonitor). Numbers masked.")
+    async def voip_sip_flow(cdr_id: int, ticket_id: str | None = None) -> dict:
+        return await _audited("voip_sip_flow", voip.voip_sip_flow)(cdr_id=cdr_id, ticket_id=ticket_id)
+
+    @mcp.tool(description="VoIPmonitor: sensors, last CDR per sensor and recent sensor log notices (masked). limit<=20.")
+    async def voip_sensor_status(limit: int | None = None, ticket_id: str | None = None) -> dict:
+        return await _audited("voip_sensor_status", voip.voip_sensor_status)(limit=limit, ticket_id=ticket_id)
 
     return mcp
 

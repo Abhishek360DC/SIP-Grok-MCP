@@ -10,6 +10,7 @@ from .config import get_settings
 CALL_ID = re.compile(r"^[A-Za-z0-9._@:\-]{1,128}$")
 CDR_ID = re.compile(r"^[A-Za-z0-9._\-]{1,64}$")
 TICKET = re.compile(r"^[A-Za-z0-9_\-]{1,32}$")
+SIP_CALL_ID = re.compile(r"^[A-Za-z0-9._@:~+\-]{1,255}$")
 LAST4 = re.compile(r"^\d{4}$")
 STATUS = re.compile(r"^[A-Za-z0-9_ \-]{1,45}$")
 
@@ -101,3 +102,22 @@ def to_naive(dt: datetime) -> datetime:
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def sip_call_id(v_):
+    if v_ is None or v_ == "":
+        return None
+    if not isinstance(v_, str) or not SIP_CALL_ID.match(v_):
+        fail("invalid sip_call_id")
+    return v_
+
+
+def voip_cdr_id(v_):
+    """VoIPmonitor cdr.ID: a positive integer (int or digit string)."""
+    if isinstance(v_, bool):
+        fail("invalid cdr_id")
+    if isinstance(v_, str) and v_.isdigit() and len(v_) <= 18:
+        v_ = int(v_)
+    if not isinstance(v_, int) or not 1 <= v_ <= 2**63 - 1:
+        fail("invalid cdr_id (VoIPmonitor numeric id)")
+    return v_
